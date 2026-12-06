@@ -456,12 +456,25 @@ fn parse_combo(combo: &str) -> (String, Mods) {
 /// session gets `keys::piped_key_to_bytes`.
 fn key_bytes_for(session: &session::Session, key: &str, mods: Mods) -> Option<Vec<u8>> {
     Some(match session {
-        Session::Pty(p) => {
-            let legacy = key_to_bytes(key, mods)?;
-            keys::kitty_encode(key, mods, p.kitty_flags()).unwrap_or(legacy)
-        }
+        Session::Pty(p) => pty_key_bytes(p, key, mods, key_to_bytes(key, mods)?).0,
         Session::Piped(_) => keys::piped_key_to_bytes(key, mods)?,
     })
+}
+
+/// Bytes for a key in a pty session, and whether they are the kitty encoding.
+/// A key the line discipline turns into a signal keeps its legacy byte.
+fn pty_key_bytes(
+    p: &session::PtySession,
+    key: &str,
+    mods: Mods,
+    legacy: Vec<u8>,
+) -> (Vec<u8>, bool) {
+    match keys::kitty_encode(key, mods, p.kitty_flags()) {
+        #[cfg(unix)]
+        Some(_) if p.is_signal_char(&legacy) => (legacy, false),
+        Some(kitty) => (kitty, true),
+        None => (legacy, false),
+    }
 }
 
 /// Valid signal names for the `signal` tool, without the "SIG" prefix.
@@ -755,7 +768,9 @@ impl TuiServer {
     #[tool(
         description = "Press a named key (optionally with ctrl/alt/shift modifiers), \
         e.g. key='enter', key='c' modifiers=['ctrl'], key='up'. If the program has enabled \
-        the kitty keyboard protocol, keys are encoded accordingly automatically."
+        the kitty keyboard protocol, keys are encoded accordingly automatically. If ctrl+c \
+        does not interrupt a program, send_bytes \"\\x03\" sends the raw byte and signal INT \
+        sends SIGINT (on Windows: types Ctrl+C into a pty)."
     )]
     async fn send_key(
         &self,
@@ -771,13 +786,11 @@ impl TuiServer {
         self.sessions
             .with(&a.name, |s| {
                 let bytes = match s {
-                    Session::Pty(p) => match keys::kitty_encode(&a.key, mods, p.kitty_flags()) {
-                        Some(b) => {
-                            kitty_used = true;
-                            b
-                        }
-                        None => legacy.clone(),
-                    },
+                    Session::Pty(p) => {
+                        let (bytes, kitty) = pty_key_bytes(p, &a.key, mods, legacy.clone());
+                        kitty_used = kitty;
+                        bytes
+                    }
                     // The key is known (checked above), and piped_key_to_bytes
                     // knows the same keys, so the fallback never runs.
                     Session::Piped(_) => {
@@ -2287,6 +2300,105 @@ mod tests {
 
 /// `signal` on Windows: INT types a raw 0x03 into a pty session, everything
 /// else is refused with a message naming what works.
+#[cfg(all(test, unix))]
+mod kitty_signal_tests {
+    use super::*;
+
+    fn text(r: &CallToolResult) -> String {
+        r.content
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+            .collect()
+    }
+
+    /// Start `script` under `sh -c` in a pty and wait until it has enabled kitty flags.
+    async fn start_with_kitty(srv: &TuiServer, name: &str, script: &str) {
+        srv.session_start(Parameters(StartArgs {
+            name: name.into(),
+            command: "sh".into(),
+            args: vec!["-c".into(), script.into()],
+            cwd: None,
+            env: HashMap::new(),
+            cols: None,
+            rows: None,
+            mode: Some("pty".into()),
+            buffer_bytes: None,
+        }))
+        .await
+        .expect("session_start");
+        for _ in 0..100 {
+            let flags = srv
+                .sessions
+                .with(name, |s| match s {
+                    Session::Pty(p) => Ok(p.kitty_flags()),
+                    Session::Piped(_) => unreachable!("started as pty"),
+                })
+                .unwrap();
+            if flags != 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        srv.sessions.remove(name).ok();
+        panic!("kitty flags not enabled within 5 s");
+    }
+
+    async fn ctrl_c(srv: &TuiServer, name: &str) -> String {
+        let r = srv
+            .send_key(Parameters(SendKeyArgs {
+                name: name.into(),
+                key: "c".into(),
+                modifiers: vec!["ctrl".into()],
+                count: None,
+            }))
+            .await
+            .expect("send_key");
+        text(&r)
+    }
+
+    fn exit_status(srv: &TuiServer, name: &str) -> Option<String> {
+        srv.sessions
+            .with(name, |s| match s {
+                Session::Pty(p) => Ok(p.exit_status()),
+                Session::Piped(_) => unreachable!("started as pty"),
+            })
+            .unwrap()
+    }
+
+    /// Regression test for issue #23: in line mode with ISIG on, ctrl+c was
+    /// kitty-encoded, so the line discipline raised no SIGINT.
+    #[tokio::test]
+    async fn ctrl_c_interrupts_a_kitty_program_in_line_mode() {
+        let srv = TuiServer::new();
+        start_with_kitty(&srv, "line", r"printf '\033[>1u'; sleep 30").await;
+        let reply = ctrl_c(&srv, "line").await;
+        assert_eq!(reply, "sent key 'c' x1");
+        let mut status = None;
+        for _ in 0..100 {
+            status = exit_status(&srv, "line");
+            if status.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        srv.sessions.remove("line").ok();
+        let status = status.expect("program did not exit within 5 s");
+        assert!(status.starts_with("signal"), "{status}");
+    }
+
+    #[tokio::test]
+    async fn ctrl_c_stays_kitty_encoded_in_raw_mode() {
+        let srv = TuiServer::new();
+        start_with_kitty(&srv, "raw", r"stty raw -echo; printf '\033[>1u'; sleep 30").await;
+        let reply = ctrl_c(&srv, "raw").await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let status = exit_status(&srv, "raw");
+        srv.sessions.remove("raw").ok();
+        assert_eq!(reply, "sent key 'c' x1 (kitty)");
+        assert_eq!(status, None);
+    }
+}
+
 #[cfg(all(test, windows))]
 mod windows_signal_tests {
     use super::*;
