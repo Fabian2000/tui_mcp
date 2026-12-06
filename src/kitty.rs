@@ -96,7 +96,8 @@ impl KittyDetector {
         };
         // Bracketed paste: CSI ? 2004 h (enable) / CSI ? 2004 l (disable).
         if matches!(final_b, b'h' | b'l') {
-            if body.first() == Some(&b'?') && body[1..].split(|&c| c == b';').any(|p| p == b"2004")
+            if let Some(params) = body.strip_prefix(b"?")
+                && params.split(|&c| c == b';').any(|p| p == b"2004")
             {
                 self.paste.store(final_b == b'h', Ordering::Relaxed);
             }
@@ -114,24 +115,27 @@ impl KittyDetector {
         if final_b != b'u' {
             return;
         }
-        match body.first() {
+        let Some((&first, params)) = body.split_first() else {
+            return;
+        };
+        match first {
             // Push flags: CSI > flags u  (flags default to 1 if omitted).
-            Some(b'>') => {
-                let n = parse_num(&body[1..]).unwrap_or(1);
+            b'>' => {
+                let n = parse_num(params).unwrap_or(1);
                 self.flags.store(n, Ordering::Relaxed);
             }
             // Set flags: CSI = flags ; mode u.
-            Some(b'=') => {
-                let first = body[1..].split(|&c| c == b';').next().unwrap_or(&[]);
+            b'=' => {
+                let first = params.split(|&c| c == b';').next().unwrap_or(&[]);
                 let n = parse_num(first).unwrap_or(0);
                 self.flags.store(n, Ordering::Relaxed);
             }
             // Pop: CSI < number u, simplified to fully disable.
-            Some(b'<') => {
+            b'<' => {
                 self.flags.store(0, Ordering::Relaxed);
             }
             // Query: CSI ? u, respond with the current flags.
-            Some(b'?') => {
+            b'?' => {
                 let cur = self.flags.load(Ordering::Relaxed);
                 reply.extend_from_slice(format!("\x1b[?{cur}u").as_bytes());
             }

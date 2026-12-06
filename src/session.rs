@@ -89,9 +89,11 @@ impl StreamBuf {
     fn push(&mut self, bytes: &[u8]) {
         self.data.extend_from_slice(bytes);
         if self.data.len() > self.cap {
-            let overflow = self.data.len() - self.cap;
+            let overflow = self.data.len().saturating_sub(self.cap);
             self.data.drain(..overflow);
-            self.dropped += overflow as u64;
+            self.dropped = self
+                .dropped
+                .saturating_add(u64::try_from(overflow).unwrap_or(u64::MAX));
         }
     }
 }
@@ -183,7 +185,7 @@ fn exit_code_text(code: u32) -> String {
 /// answers `CSI row;col R`, 1-based. `row`/`col` are the emulator's 0-based
 /// cursor position.
 fn cursor_position_report(row: u16, col: u16) -> String {
-    format!("\x1b[{};{}R", row + 1, col + 1)
+    format!("\x1b[{};{}R", row.saturating_add(1), col.saturating_add(1))
 }
 
 impl PtySession {
@@ -234,9 +236,12 @@ impl PtySession {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        let Some(chunk) = buf.get(..n) else {
+                            break;
+                        };
                         // Watch for kitty keyboard-protocol negotiation and answer
                         // flag queries, then hand the bytes to the emulator.
-                        let reply = detector.feed(&buf[..n]);
+                        let reply = detector.feed(chunk);
                         if !reply.is_empty() {
                             let mut w = writer_for_thread.lock();
                             let _ = w.write_all(&reply);
@@ -266,8 +271,8 @@ impl PtySession {
                         // `visible_footnote` would retire it for good.
                         {
                             let mut parser = parser_for_thread.lock();
-                            parser.process(&buf[..n]);
-                            osc8.feed(&buf[..n]);
+                            parser.process(chunk);
+                            osc8.feed(chunk);
                         }
                     }
                 }
@@ -376,20 +381,20 @@ impl PtySession {
     pub fn scrollback_lines(&self) -> Vec<String> {
         let mut parser = self.parser.lock();
         let (rows, cols) = parser.screen().size();
-        let rows = rows as usize;
+        let rows = usize::from(rows);
 
         parser.screen_mut().set_scrollback(usize::MAX);
         let above = parser.screen().scrollback();
-        let total = above + rows;
+        let total = above.saturating_add(rows);
         let mut lines = vec![String::new(); total];
 
         let mut k = above;
         loop {
             parser.screen_mut().set_scrollback(k);
             for (i, text) in parser.screen().rows(0, cols).enumerate() {
-                let abs = above - k + i;
-                if abs < lines.len() {
-                    lines[abs] = text;
+                let abs = above.saturating_sub(k).saturating_add(i);
+                if let Some(line) = lines.get_mut(abs) {
+                    *line = text;
                 }
             }
             if k == 0 {
@@ -551,7 +556,12 @@ fn pump<R: Read>(reader: &mut R, buf: &Arc<Mutex<StreamBuf>>) {
     loop {
         match reader.read(&mut chunk) {
             Ok(0) | Err(_) => break,
-            Ok(n) => buf.lock().push(&chunk[..n]),
+            Ok(n) => {
+                let Some(data) = chunk.get(..n) else {
+                    break;
+                };
+                buf.lock().push(data);
+            }
         }
     }
 }
