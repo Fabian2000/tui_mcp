@@ -892,8 +892,8 @@ impl TuiServer {
         // it, `\n` in pipes mode.
         self.sessions
             .with(&a.name, |s| {
-                let bytes =
-                    key_bytes_for(s, "enter", Mods::default()).expect("enter is a known key");
+                let bytes = key_bytes_for(s, "enter", Mods::default())
+                    .ok_or_else(|| anyhow::anyhow!("no byte sequence for key 'enter'"))?;
                 write_session(s, &bytes)
             })
             // The error reports that the text is already typed, so the caller
