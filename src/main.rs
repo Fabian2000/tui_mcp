@@ -12,11 +12,10 @@
 //! notes for developers in `//` comments, which are not published.
 //!
 //! To give a tool different text per platform, leave `description =` out of
-//! `#[tool]` and write the text as doc lines: rmcp 0.8 then concatenates them
+//! `#[tool]` and write the text as doc lines: rmcp then concatenates them
 //! with `"\n"` (each trimmed, empty ones dropped), after `cfg_attr` is
 //! resolved, so `#[cfg_attr(unix, doc = "...")]` adds a line on Unix only.
-//! Keep `#[tool]` first and put no other attribute between the doc lines,
-//! since rmcp-macros drops the doc lines read so far at any other attribute.
+//! Keep `#[tool]` first.
 //! Never write `#[cfg_attr(…, tool(…))]`: it compiles but leaves the tool out.
 //! `signal` and `resize` work this way, and their tests check the text on each
 //! platform.
@@ -44,7 +43,7 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, Content, ServerCapabilities, ServerInfo};
+use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
 use rmcp::{ErrorData as McpError, ServiceExt, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -434,7 +433,7 @@ struct TuiServer {
 }
 
 fn reply(text: impl Into<String>) -> CallToolResult {
-    CallToolResult::success(vec![Content::text(text.into())])
+    CallToolResult::success(vec![ContentBlock::text(text.into())])
 }
 
 /// Parse a key combo like "ctrl+shift+a" or "enter" into `(key, modifiers)`.
@@ -1054,7 +1053,7 @@ impl TuiServer {
             })
             .map_err(|e| err(&e))?;
         let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
-        Ok(CallToolResult::success(vec![Content::image(
+        Ok(CallToolResult::success(vec![ContentBlock::image(
             b64,
             "image/png".to_string(),
         )]))
@@ -1515,16 +1514,16 @@ fn write_session(s: &mut Session, bytes: &[u8]) -> anyhow::Result<()> {
 impl rmcp::ServerHandler for TuiServer {
     async fn call_tool(
         &self,
-        request: rmcp::model::CallToolRequestParam,
+        request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<rmcp::model::CallToolResponse, McpError> {
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         self.tool_router.call(tcc).await
     }
 
     fn list_tools(
         &self,
-        _request: Option<rmcp::model::PaginatedRequestParam>,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> impl Future<Output = Result<rmcp::model::ListToolsResult, McpError>> + Send + '_ {
         std::future::ready(Ok(rmcp::model::ListToolsResult::with_all_items(
@@ -1532,27 +1531,21 @@ impl rmcp::ServerHandler for TuiServer {
         )))
     }
 
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo {
-            // Set identity explicitly — rmcp's `Implementation::from_build_env()` would
-            // report rmcp's own name/version (its `env!` runs in rmcp's crate), not ours.
-            server_info: rmcp::model::Implementation {
-                name: env!("CARGO_PKG_NAME").to_owned(),
-                title: Some(DISPLAY_NAME.to_owned()),
-                version: env!("CARGO_PKG_VERSION").to_owned(),
-                website_url: Some(env!("CARGO_PKG_REPOSITORY").to_owned()),
-                ..Default::default()
-            },
-            instructions: Some(
+    fn get_info(&self) -> ServerConfig {
+        // Set identity explicitly: rmcp's `Implementation::from_build_env()` would
+        // report rmcp's own name/version (its `env!` runs in rmcp's crate), not ours.
+        let server_info =
+            rmcp::model::Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+                .with_title(DISPLAY_NAME)
+                .with_website_url(env!("CARGO_PKG_REPOSITORY"));
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(server_info)
+            .with_instructions(
                 "Remote-control TUI programs. Start a session (pty for TUIs, piped for \
                  line tools), then send_key / send_text / send_mouse, and read_screen \
                  (pty) or read_output (piped). Use wait_for_text / wait_for_stable to \
-                 synchronize before reading."
-                    .into(),
-            ),
-            capabilities: ServerCapabilities::builder().enable_tools().build(),
-            ..Default::default()
-        }
+                 synchronize before reading.",
+            )
     }
 }
 
