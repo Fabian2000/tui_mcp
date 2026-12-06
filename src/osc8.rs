@@ -190,11 +190,17 @@ pub fn visible_footnote(plain_screen: &str, links: &mut Vec<(String, String)>) -
 
     let mut footnote = String::from("Hyperlinks:\n");
     for (text, uri) in links.iter().take(MAX_SHOWN) {
-        footnote.push_str(&format!("  [{text}] -> {uri}\n"));
+        footnote.push_str("  [");
+        footnote.push_str(text);
+        footnote.push_str("] -> ");
+        footnote.push_str(uri);
+        footnote.push('\n');
     }
     let hidden = links.len().saturating_sub(MAX_SHOWN);
     if hidden > 0 {
-        footnote.push_str(&format!("  ... {hidden} more not shown\n"));
+        footnote.push_str("  ... ");
+        footnote.push_str(&hidden.to_string());
+        footnote.push_str(" more not shown\n");
     }
     Some(footnote)
 }

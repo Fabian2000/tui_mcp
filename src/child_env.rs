@@ -96,9 +96,16 @@ mod tests {
             .collect()
     }
 
+    #[derive(Debug, PartialEq)]
+    enum StdEnv {
+        Untouched,
+        Removed,
+        Set(String),
+    }
+
     /// `std::process::Command` records removals as `(key, None)`. Names match
     /// the way the platform compares them: ignoring case only on Windows.
-    fn std_env_value(cmd: &std::process::Command, key: &str) -> Option<Option<String>> {
+    fn std_env_value(cmd: &std::process::Command, key: &str) -> StdEnv {
         cmd.get_envs()
             .find(|(k, _)| {
                 if cfg!(windows) {
@@ -107,7 +114,11 @@ mod tests {
                     **k == *key
                 }
             })
-            .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+            .map_or(StdEnv::Untouched, |(_, v)| {
+                v.map_or(StdEnv::Removed, |v| {
+                    StdEnv::Set(v.to_string_lossy().into_owned())
+                })
+            })
     }
 
     #[test]
@@ -153,9 +164,9 @@ mod tests {
         apply_env(&mut cmd, &HashMap::new());
         assert_eq!(
             std_env_value(&cmd, "CLAUDE_CODE_MESSAGING_TOKEN"),
-            Some(None)
+            StdEnv::Removed
         );
-        assert_eq!(std_env_value(&cmd, "CLAUDECODE"), None);
+        assert_eq!(std_env_value(&cmd, "CLAUDECODE"), StdEnv::Untouched);
     }
 
     #[test]
@@ -167,7 +178,7 @@ mod tests {
         );
         assert_eq!(
             std_env_value(&cmd, "CLAUDE_CODE_SESSION_ID"),
-            Some(Some("chosen".to_string()))
+            StdEnv::Set("chosen".to_string())
         );
     }
 
@@ -195,8 +206,8 @@ mod tests {
             &mut cmd,
             &env_of(&[("CLAUDECODE", None), ("EMPTY", Some(""))]),
         );
-        assert_eq!(std_env_value(&cmd, "CLAUDECODE"), Some(None));
-        assert_eq!(std_env_value(&cmd, "EMPTY"), Some(Some(String::new())));
+        assert_eq!(std_env_value(&cmd, "CLAUDECODE"), StdEnv::Removed);
+        assert_eq!(std_env_value(&cmd, "EMPTY"), StdEnv::Set(String::new()));
     }
 
     /// Windows environment names are case-insensitive, so a differently cased
@@ -212,6 +223,9 @@ mod tests {
         let mut piped = std::process::Command::new("prog");
         piped.env("claude_code_session_id", "host-session");
         apply_env(&mut piped, &HashMap::new());
-        assert_eq!(std_env_value(&piped, "CLAUDE_CODE_SESSION_ID"), Some(None));
+        assert_eq!(
+            std_env_value(&piped, "CLAUDE_CODE_SESSION_ID"),
+            StdEnv::Removed
+        );
     }
 }

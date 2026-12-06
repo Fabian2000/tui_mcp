@@ -203,6 +203,6 @@ mod tests {
         // Seconds and minutes stay zero-padded so widths line up between calls.
         assert_eq!(age(3600), "1h00m00s");
         // A timestamp ahead of `now` must not panic on the subtraction.
-        assert_eq!(age_since(t0 + Duration::from_secs(60), t0), "0s");
+        assert_eq!(age_since(t0 + Duration::from_mins(1), t0), "0s");
     }
 }

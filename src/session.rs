@@ -991,7 +991,7 @@ mod unix_pty_tests {
     /// Unix counterpart to `interactive_cmd_renders_under_pty`: a program that
     /// emits a cursor-position request (DSR `CSI 6 n`) on its output must get
     /// `CSI row;col R` back on its input. Answering it is what stops
-    /// prompt_toolkit REPLs (ptpython/IPython) from warning "terminal doesn't
+    /// `prompt_toolkit` REPLs (ptpython/IPython) from warning "terminal doesn't
     /// support CPR" and laying out wrong — and it needs no such program to test.
     ///
     /// A tiny `bash` child switches its tty to raw mode (so its `read` returns

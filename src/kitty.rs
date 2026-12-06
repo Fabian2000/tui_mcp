@@ -48,7 +48,7 @@ impl KittyDetector {
     /// last check, clearing the flag. The caller answers with the emulator's
     /// current cursor because only it knows the position.
     ///
-    /// This matters on Windows: ConPTY is created with
+    /// This matters on Windows: `ConPTY` is created with
     /// `PSEUDOCONSOLE_INHERIT_CURSOR`, so conhost emits `CSI 6 n` at startup and
     /// blocks its whole initialisation until the driving terminal replies. Never
     /// answering it leaves every interactive program frozen with a blank screen.
