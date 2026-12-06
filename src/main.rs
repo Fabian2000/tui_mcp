@@ -45,7 +45,7 @@ use base64::Engine as _;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, Content, ServerCapabilities, ServerInfo};
-use rmcp::{ErrorData as McpError, ServiceExt, tool, tool_handler, tool_router};
+use rmcp::{ErrorData as McpError, ServiceExt, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -1495,8 +1495,26 @@ fn write_session(s: &mut Session, bytes: &[u8]) -> anyhow::Result<()> {
     }
 }
 
-#[tool_handler]
 impl rmcp::ServerHandler for TuiServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParam,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        self.tool_router.call(tcc).await
+    }
+
+    fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParam>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl Future<Output = Result<rmcp::model::ListToolsResult, McpError>> + Send + '_ {
+        std::future::ready(Ok(rmcp::model::ListToolsResult::with_all_items(
+            self.tool_router.list_all(),
+        )))
+    }
+
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             // Set identity explicitly — rmcp's `Implementation::from_build_env()` would

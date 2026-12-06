@@ -165,7 +165,7 @@ mod tests {
     fn push_sets_flags() {
         let (mut d, flags, _paste) = detector();
         let reply = d.feed(b"\x1b[>1u");
-        assert!(reply.is_empty());
+        assert_eq!(reply, Vec::<u8>::new());
         assert_eq!(flags.load(Ordering::Relaxed), 1);
     }
 
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn cursor_position_report_is_flagged() {
         let (mut d, _flags, _paste) = detector();
-        assert!(d.feed(b"\x1b[6n").is_empty());
+        assert_eq!(d.feed(b"\x1b[6n"), Vec::<u8>::new());
         assert!(d.take_cursor_report_request());
         // The flag is one-shot: a second check sees nothing.
         assert!(!d.take_cursor_report_request());

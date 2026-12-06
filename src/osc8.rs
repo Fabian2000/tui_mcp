@@ -311,7 +311,7 @@ mod tests {
         assert!(visible_footnote("nothing here", &mut links).is_none());
         // ...so a later line that merely mentions the words stays plain text.
         assert!(visible_footnote("a line about GONE things", &mut links).is_none());
-        assert!(links.is_empty());
+        assert_eq!(links, Vec::new());
     }
 
     #[test]
