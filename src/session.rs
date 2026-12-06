@@ -18,12 +18,16 @@ use anyhow::{Context, Result, anyhow, bail};
 use parking_lot::Mutex;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize};
 
+use crate::child_env::apply_env;
+
 /// Options shared by both spawn modes.
 pub struct SpawnOpts {
     pub command: String,
     pub args: Vec<String>,
     pub cwd: Option<String>,
-    pub env: HashMap<String, String>,
+    /// Variables to set (`Some`) or remove (`None`) on top of the inherited
+    /// environment.
+    pub env: HashMap<String, Option<String>>,
     pub cols: u16,
     pub rows: u16,
     /// Per-stream output cap for piped sessions, in bytes (ring buffer).
@@ -159,9 +163,7 @@ fn build_command(opts: &SpawnOpts, cwd: &Path) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(&opts.command);
     cmd.args(&opts.args);
     cmd.cwd(cwd);
-    for (k, v) in &opts.env {
-        cmd.env(k, v);
-    }
+    apply_env(&mut cmd, &opts.env);
     cmd
 }
 
@@ -440,9 +442,7 @@ impl PipedSession {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (k, v) in &opts.env {
-            cmd.env(k, v);
-        }
+        apply_env(&mut cmd, &opts.env);
         let mut child = cmd.spawn().context("failed to spawn piped command")?;
 
         let stdin = child.stdin.take();
@@ -893,6 +893,27 @@ mod tests {
 
         assert_eq!(pty_status, "exit code: 3");
         assert_eq!(piped_status, "exit code: 3");
+    }
+
+    /// `build_command` must route `env` through `apply_env`: a null removes
+    /// even an inherited variable (`PATH` is always inherited), a value sets.
+    #[test]
+    fn build_command_applies_env() {
+        let opts = SpawnOpts {
+            command: "prog".to_string(),
+            args: Vec::new(),
+            cwd: None,
+            env: HashMap::from([
+                ("PATH".to_string(), None),
+                ("FOO".to_string(), Some("bar".to_string())),
+            ]),
+            cols: 80,
+            rows: 24,
+            buffer_bytes: 0,
+        };
+        let cmd = build_command(&opts, Path::new("."));
+        assert_eq!(cmd.get_env("PATH"), None);
+        assert_eq!(cmd.get_env("FOO"), Some("bar".as_ref()));
     }
 }
 
