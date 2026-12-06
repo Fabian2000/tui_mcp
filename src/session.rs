@@ -694,8 +694,8 @@ impl SessionManager {
 
     /// Type Ctrl+C into a session's program (Windows, which has no signals).
     ///
-    /// In a pty, Ctrl+C is the byte 0x03, which ConPTY turns into a
-    /// CTRL_C_EVENT for the console's programs. It is written raw, not through
+    /// In a pty, Ctrl+C is the byte 0x03, which `ConPTY` turns into a
+    /// `CTRL_C_EVENT` for the console's programs. It is written raw, not through
     /// the key encoding: once a program enables the kitty keyboard protocol,
     /// ctrl+c is encoded as `ESC[99;5u`, which interrupted nothing in tests
     /// (2026-11-22), while a raw 0x03 interrupted console programs and Claude
@@ -918,13 +918,13 @@ mod tests {
 }
 
 /// Windows counterpart to `unix_pty_tests`: the same pty behavior, verified
-/// through a native Windows harness (ConPTY + cmd.exe) instead of bash.
+/// through a native Windows harness (`ConPTY` + cmd.exe) instead of bash.
 #[cfg(all(test, windows))]
 mod windows_pty_tests {
     use super::*;
 
     /// Regression test for issue #2: interactive pty mode was broken on native
-    /// Windows because ConPTY (created with `PSEUDOCONSOLE_INHERIT_CURSOR`)
+    /// Windows because `ConPTY` (created with `PSEUDOCONSOLE_INHERIT_CURSOR`)
     /// blocks until its startup cursor-position DSR (`CSI 6 n`) is answered.
     /// `cmd.exe` must render its prompt once the reader answers that DSR.
     #[test]
