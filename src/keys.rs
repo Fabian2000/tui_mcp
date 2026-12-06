@@ -37,7 +37,7 @@ impl Mods {
 /// With modifiers it becomes `ESC [ 1 ; <param> <final>`.
 fn csi_letter(final_byte: u8, mods: Mods) -> Vec<u8> {
     if mods.any() {
-        format!("\x1b[1;{}{}", mods.xterm_param(), final_byte as char).into_bytes()
+        format!("\x1b[1;{}{}", mods.xterm_param(), char::from(final_byte)).into_bytes()
     } else {
         vec![0x1b, b'[', final_byte]
     }
@@ -125,7 +125,7 @@ pub fn piped_key_to_bytes(name: &str, mods: Mods) -> Option<Vec<u8>> {
 /// F1-F4 without mods use SS3 (`ESC O P` etc.); with mods use the CSI form.
 fn csi_ss3_or_mod(final_byte: u8, mods: Mods) -> Vec<u8> {
     if mods.any() {
-        format!("\x1b[1;{}{}", mods.xterm_param(), final_byte as char).into_bytes()
+        format!("\x1b[1;{}{}", mods.xterm_param(), char::from(final_byte)).into_bytes()
     } else {
         vec![0x1b, b'O', final_byte]
     }
@@ -135,14 +135,13 @@ fn csi_ss3_or_mod(final_byte: u8, mods: Mods) -> Vec<u8> {
 fn char_with_mods(c: char, mods: Mods) -> Vec<u8> {
     let mut out = Vec::new();
     if mods.ctrl && c.is_ascii() {
-        let upper = c.to_ascii_uppercase() as u8;
+        let upper = u8::try_from(c.to_ascii_uppercase()).unwrap_or_default();
+        let byte = u8::try_from(c).unwrap_or_default();
         // Ctrl maps @,A-Z,[,\,],^,_ to 0x00-0x1f.
-        if (b'@'..=b'_').contains(&upper) {
+        if (b'@'..=b'_').contains(&upper) || c.is_ascii_alphabetic() {
             out.push(upper & 0x1f);
-        } else if c.is_ascii_alphabetic() {
-            out.push((c.to_ascii_uppercase() as u8) & 0x1f);
         } else {
-            out.push(c as u8);
+            out.push(byte);
         }
     } else {
         let mut buf = [0u8; 4];
@@ -154,7 +153,7 @@ fn char_with_mods(c: char, mods: Mods) -> Vec<u8> {
 /// Alt is sent as a leading ESC byte.
 fn prefix_alt(bytes: Vec<u8>, mods: Mods) -> Vec<u8> {
     if mods.alt {
-        let mut out = Vec::with_capacity(bytes.len() + 1);
+        let mut out = Vec::with_capacity(bytes.len().saturating_add(1));
         out.push(0x1b);
         out.extend_from_slice(&bytes);
         out
@@ -185,7 +184,7 @@ fn kitty_keycode(name: &str) -> Option<u32> {
             if chars.next().is_some() {
                 return None; // multi-char named key we don't map
             }
-            c.to_lowercase().next().unwrap_or(c) as u32
+            u32::from(c.to_lowercase().next().unwrap_or(c))
         }
     })
 }

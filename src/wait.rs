@@ -18,7 +18,17 @@ pub(crate) const POLL_INTERVAL_MS: u64 = 50;
 /// outcomes is only as precise as the [`POLL_INTERVAL_MS`] poll cadence, so raw
 /// trailing digits would be false precision.
 pub(crate) fn round_ms(ms: u128) -> u128 {
-    (ms + 5) / 10 * 10
+    ms.saturating_add(5) / 10 * 10
+}
+
+/// The instant `timeout_ms` after `start`, clamped to about 30 years when the sum
+/// would overflow.
+pub(crate) fn deadline_after(start: tokio::time::Instant, timeout_ms: u64) -> tokio::time::Instant {
+    const FAR_FUTURE: std::time::Duration = std::time::Duration::from_hours(24 * 365 * 30);
+    start
+        .checked_add(std::time::Duration::from_millis(timeout_ms))
+        .or_else(|| start.checked_add(FAR_FUTURE))
+        .unwrap_or(start)
 }
 
 /// How much of the screen a `wait_*` tool returns once it resolves.
@@ -102,6 +112,13 @@ pub(crate) fn wait_reply(outcome: &str, format: WaitReturn, s: &ScreenSample) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deadline_after_huge_timeout_does_not_overflow() {
+        let start = tokio::time::Instant::now();
+        assert!(super::deadline_after(start, u64::MAX) > start);
+        assert_eq!(super::round_ms(u128::MAX), u128::MAX / 10 * 10);
+    }
+
     use super::*;
 
     fn dump(text: &str) -> ScreenDump {

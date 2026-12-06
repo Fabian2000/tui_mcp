@@ -52,7 +52,7 @@ use serde::Deserialize;
 use keys::{Mods, key_to_bytes, unescape};
 use mouse::{action_to_bytes, parse_action};
 use session::{ScreenFormat, Session, SessionManager, SpawnOpts, Stream};
-use wait::{POLL_INTERVAL_MS, WaitReturn, round_ms, sample_screen, wait_reply};
+use wait::{POLL_INTERVAL_MS, WaitReturn, deadline_after, round_ms, sample_screen, wait_reply};
 
 // ---- Tool input schemas ----------------------------------------------------
 
@@ -991,7 +991,7 @@ impl TuiServer {
                         Ok(())
                     })
                     .map_err(|e| err(&e))?;
-                if i + 1 < count {
+                if i.saturating_add(1) < count {
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                 }
             }
@@ -1105,19 +1105,23 @@ impl TuiServer {
         let page = a
             .page
             .unwrap_or(total_pages.saturating_sub(1))
-            .min(total_pages - 1);
-        let start = page * page_size;
-        let end = (start + page_size).min(total);
+            .min(total_pages.saturating_sub(1));
+        let start = page.saturating_mul(page_size).min(total);
+        let end = start.saturating_add(page_size).min(total);
 
         let mut out = format!(
             "scrollback: {total} lines, page {}/{} (lines {}-{})\n",
-            page + 1,
+            page.saturating_add(1),
             total_pages,
-            start + 1,
+            start.saturating_add(1),
             end
         );
-        for (i, line) in lines[start..end].iter().enumerate() {
-            let _ = writeln!(out, "{:>6} | {line}", start + i + 1);
+        for (i, line) in lines.get(start..end).unwrap_or_default().iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "{:>6} | {line}",
+                start.saturating_add(i).saturating_add(1)
+            );
         }
         Ok(reply(out))
     }
@@ -1155,16 +1159,16 @@ impl TuiServer {
                     break;
                 }
                 let lo = i.saturating_sub(ctx);
-                let hi = (i + ctx + 1).min(lines.len());
-                for (offset, line) in lines[lo..hi].iter().enumerate() {
-                    let j = lo + offset;
+                let hi = i.saturating_add(ctx).saturating_add(1).min(lines.len());
+                for (offset, line) in lines.get(lo..hi).unwrap_or_default().iter().enumerate() {
+                    let j = lo.saturating_add(offset);
                     let marker = if j == i { ">" } else { " " };
-                    let _ = writeln!(out, "{marker}{:>6} | {line}", j + 1);
+                    let _ = writeln!(out, "{marker}{:>6} | {line}", j.saturating_add(1));
                 }
                 if ctx > 0 {
                     out.push_str("--\n");
                 }
-                hits += 1;
+                hits = hits.saturating_add(1);
             }
         }
         if hits == 0 {
@@ -1271,7 +1275,7 @@ impl TuiServer {
             None
         };
         let started = tokio::time::Instant::now();
-        let deadline = started + std::time::Duration::from_millis(timeout);
+        let deadline = deadline_after(started, timeout);
         loop {
             let expired = tokio::time::Instant::now() >= deadline;
             let sample = sample_screen(
@@ -1317,7 +1321,7 @@ impl TuiServer {
         let timeout = a.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
         let format = a.format;
         let started = tokio::time::Instant::now();
-        let deadline = started + std::time::Duration::from_millis(timeout);
+        let deadline = deadline_after(started, timeout);
         // Snapshot the starting frame (never rendered/returned) to compare against.
         let initial = sample_screen(
             &self.sessions,
@@ -1366,7 +1370,7 @@ impl TuiServer {
         Parameters(a): Parameters<WaitExitArgs>,
     ) -> Result<CallToolResult, McpError> {
         let timeout = a.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout);
+        let deadline = deadline_after(tokio::time::Instant::now(), timeout);
         loop {
             let status = self
                 .sessions
@@ -1408,7 +1412,7 @@ impl TuiServer {
         } else {
             None
         };
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout);
+        let deadline = deadline_after(tokio::time::Instant::now(), timeout);
         loop {
             let buf = self
                 .sessions
@@ -1448,7 +1452,7 @@ impl TuiServer {
         let timeout = a.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
         let format = a.format;
         let started = tokio::time::Instant::now();
-        let deadline = started + std::time::Duration::from_millis(timeout);
+        let deadline = deadline_after(started, timeout);
         let mut last = String::new();
         let mut stable_since = started;
         loop {

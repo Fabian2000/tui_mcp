@@ -116,15 +116,15 @@ impl Osc8Tracker {
         let Some(rest) = body.strip_prefix(b"8;") else {
             return;
         };
-        let Some(sep) = rest.iter().position(|&c| c == b';') else {
+        let mut parts = rest.splitn(2, |&c| c == b';');
+        let Some(uri) = parts.nth(1) else {
             return;
         };
-        let uri = &rest[sep + 1..];
         if uri.is_empty() {
             self.close_link();
         } else {
             self.close_link();
-            let uri = &uri[..uri.len().min(MAX_URI)];
+            let uri = uri.get(..MAX_URI).unwrap_or(uri);
             self.current_uri = Some(String::from_utf8_lossy(uri).into_owned());
             self.display.clear();
         }
@@ -177,7 +177,7 @@ pub fn visible_footnote(plain_screen: &str, links: &mut Vec<(String, String)>) -
             if *slots == 0 {
                 return false;
             }
-            *slots -= 1;
+            *slots = slots.saturating_sub(1);
             true
         })
         .collect();

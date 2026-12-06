@@ -33,15 +33,21 @@ fn idx_to_rgb(idx: u8) -> (u8, u8, u8) {
         14 => (0, 255, 255),
         15 => (255, 255, 255),
         16..=231 => {
-            let c = idx - 16;
+            let c = idx.saturating_sub(16);
             let r = c / 36;
             let g = (c % 36) / 6;
             let b = c % 6;
-            let conv = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+            let conv = |v: u8| {
+                if v == 0 {
+                    0
+                } else {
+                    v.saturating_mul(40).saturating_add(55)
+                }
+            };
             (conv(r), conv(g), conv(b))
         }
         _ => {
-            let v = 8 + (idx - 232) * 10;
+            let v = idx.saturating_sub(232).saturating_mul(10).saturating_add(8);
             (v, v, v)
         }
     }
@@ -63,8 +69,8 @@ pub fn screen_to_png(screen: &vt100::Screen) -> anyhow::Result<Vec<u8>> {
     let ascent = scaled.ascent();
 
     let (rows, cols) = screen.size();
-    let width = u32::from(cols) * CELL_W;
-    let height = u32::from(rows) * CELL_H;
+    let width = u32::from(cols).saturating_mul(CELL_W);
+    let height = u32::from(rows).saturating_mul(CELL_H);
     let mut img: RgbaImage = ImageBuffer::from_pixel(width, height, Rgba([0, 0, 0, 255]));
 
     let ink = (229, 229, 229);
@@ -81,13 +87,13 @@ pub fn screen_to_png(screen: &vt100::Screen) -> anyhow::Result<Vec<u8>> {
                 std::mem::swap(&mut fg, &mut bg);
             }
 
-            let x0 = u32::from(col) * CELL_W;
-            let y0 = u32::from(row) * CELL_H;
+            let x0 = u32::from(col).saturating_mul(CELL_W);
+            let y0 = u32::from(row).saturating_mul(CELL_H);
 
             // Background fill.
             if bg != paper {
-                for y in y0..(y0 + CELL_H).min(height) {
-                    for x in x0..(x0 + CELL_W).min(width) {
+                for y in y0..y0.saturating_add(CELL_H).min(height) {
+                    for x in x0..x0.saturating_add(CELL_W).min(width) {
                         img.put_pixel(x, y, Rgba([bg.0, bg.1, bg.2, 255]));
                     }
                 }
@@ -151,7 +157,11 @@ fn round_f32(v: f32) -> i64 {
 
 /// Alpha-blend one 8-bit color channel using integer math (`alpha` is 0..=256).
 fn blend_channel(fg: u8, bg: u8, alpha: u16) -> u8 {
-    let mixed = (u16::from(fg) * alpha + u16::from(bg) * (256 - alpha)) / 256;
+    let alpha = alpha.min(256);
+    let mixed = u16::from(fg)
+        .saturating_mul(alpha)
+        .saturating_add(u16::from(bg).saturating_mul(256u16.saturating_sub(alpha)))
+        / 256;
     u8::try_from(mixed.min(255)).unwrap_or(255)
 }
 
@@ -170,10 +180,10 @@ fn draw_glyph(img: &mut RgbaImage, font: &FontRef, ch: char, p: &GlyphParams) {
         if coverage <= 0.01 {
             return;
         }
-        let Some(px) = pixel_index(base_x + i64::from(gx), p.width) else {
+        let Some(px) = pixel_index(base_x.saturating_add(i64::from(gx)), p.width) else {
             return;
         };
-        let Some(py) = pixel_index(base_y + i64::from(gy), p.height) else {
+        let Some(py) = pixel_index(base_y.saturating_add(i64::from(gy)), p.height) else {
             return;
         };
         // Coverage 0.0..=1.0 -> integer alpha 0..=256 for integer blending.
