@@ -1077,6 +1077,7 @@ dependencies = [
  "chrono",
  "image",
  "nix 0.29.0",
+ "num-traits",
  "parking_lot",
  "portable-pty",
  "regex",

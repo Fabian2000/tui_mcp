@@ -4,6 +4,7 @@
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use image::{ImageBuffer, Rgba, RgbaImage};
+use num_traits::ToPrimitive;
 
 static FONT_BYTES: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 
@@ -145,14 +146,10 @@ fn pixel_index(coord: i64, max: u32) -> Option<u32> {
     (i < max).then_some(i)
 }
 
-/// Round a float pixel value to the nearest whole pixel. This is the single
-/// float-to-integer conversion in the rasterizer: [`ab_glyph`] hands us `f32`
-/// coverage/positions and std has no lossless `f32`-to-integer conversion, so
-/// the rounding is deliberate. Callers range-check via [`pixel_index`] and
-/// `u16::try_from`.
-#[allow(clippy::cast_possible_truncation)]
-fn round_f32(v: f32) -> i64 {
-    v.round() as i64
+/// Round a float pixel value to the nearest whole pixel, or `None` if it is
+/// NaN or outside the `i64` range.
+fn round_f32(v: f32) -> Option<i64> {
+    v.round().to_i64()
 }
 
 /// Alpha-blend one 8-bit color channel using integer math (`alpha` is 0..=256).
@@ -174,8 +171,12 @@ fn draw_glyph(img: &mut RgbaImage, font: &FontRef, ch: char, p: &GlyphParams) {
     let bounds = outlined.px_bounds();
     // Round the glyph origin to whole pixels once, then offset by the integer
     // coverage coordinates, keeping all per-pixel work in integer space.
-    let base_x = round_f32(p.x0 + bounds.min.x);
-    let base_y = round_f32(p.y0 + p.ascent + bounds.min.y);
+    let (Some(base_x), Some(base_y)) = (
+        round_f32(p.x0 + bounds.min.x),
+        round_f32(p.y0 + p.ascent + bounds.min.y),
+    ) else {
+        return;
+    };
     outlined.draw(|gx, gy, coverage| {
         if coverage <= 0.01 {
             return;
@@ -187,8 +188,9 @@ fn draw_glyph(img: &mut RgbaImage, font: &FontRef, ch: char, p: &GlyphParams) {
             return;
         };
         // Coverage 0.0..=1.0 -> integer alpha 0..=256 for integer blending.
-        let alpha =
-            u16::try_from(round_f32(coverage.clamp(0.0, 1.0) * 256.0).clamp(0, 256)).unwrap_or(256);
+        let alpha = round_f32(coverage.clamp(0.0, 1.0) * 256.0)
+            .and_then(|a| u16::try_from(a.clamp(0, 256)).ok())
+            .unwrap_or(256);
         let bg = img.get_pixel(px, py).0;
         img.put_pixel(
             px,
@@ -201,4 +203,19 @@ fn draw_glyph(img: &mut RgbaImage, font: &FontRef, ch: char, p: &GlyphParams) {
             ]),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_f32_rounds_and_rejects_unrepresentable_values() {
+        assert_eq!(round_f32(2.4), Some(2));
+        assert_eq!(round_f32(2.5), Some(3));
+        assert_eq!(round_f32(-1.5), Some(-2));
+        assert_eq!(round_f32(f32::NAN), None);
+        assert_eq!(round_f32(f32::INFINITY), None);
+        assert_eq!(round_f32(f32::MAX), None);
+    }
 }
