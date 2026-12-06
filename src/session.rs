@@ -300,6 +300,23 @@ impl PtySession {
         self.kitty.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Whether the pty's line discipline turns `bytes` into a signal: `ISIG`
+    /// is on and `bytes` is its VINTR, VQUIT or VSUSP character.
+    #[cfg(unix)]
+    pub fn is_signal_char(&self, bytes: &[u8]) -> bool {
+        use nix::sys::termios::{LocalFlags, SpecialCharacterIndices as Cc};
+        let ([byte], Some(termios)) = (bytes, self.master.get_termios()) else {
+            return false;
+        };
+        // portable-pty returns its own nix version's type, so compare raw bits.
+        if termios.local_flags.bits() & LocalFlags::ISIG.bits() == 0 || *byte == 0 {
+            return false;
+        }
+        [Cc::VINTR, Cc::VQUIT, Cc::VSUSP]
+            .into_iter()
+            .any(|i| termios.control_chars.get(i as usize) == Some(byte))
+    }
+
     /// Whether the program has enabled bracketed paste mode.
     pub fn paste_enabled(&self) -> bool {
         self.paste.load(std::sync::atomic::Ordering::Relaxed)
