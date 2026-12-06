@@ -57,7 +57,8 @@ fn resolve(color: vt100::Color, default: (u8, u8, u8)) -> (u8, u8, u8) {
 
 /// Render the visible screen to PNG bytes.
 pub fn screen_to_png(screen: &vt100::Screen) -> anyhow::Result<Vec<u8>> {
-    let font = FontRef::try_from_slice(FONT_BYTES).expect("embedded font is valid");
+    let font = FontRef::try_from_slice(FONT_BYTES)
+        .map_err(|e| anyhow::anyhow!("embedded font failed to load: {e}"))?;
     let scaled = font.as_scaled(PxScale::from(FONT_PX));
     let ascent = scaled.ascent();
 

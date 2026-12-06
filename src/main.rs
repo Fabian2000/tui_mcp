@@ -45,7 +45,7 @@ use base64::Engine as _;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, Content, ServerCapabilities, ServerInfo};
-use rmcp::{ErrorData as McpError, ServiceExt, tool, tool_handler, tool_router};
+use rmcp::{ErrorData as McpError, ServiceExt, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -82,7 +82,7 @@ const MAX_SLEEP_MS: u64 = 60_000;
 /// the Enter: when the text and the Enter arrive within one read, they take
 /// the burst as typed or pasted text and keep the Enter as a line break
 /// instead of submitting. Measured 2026-11-23 with the Claude Code TUI
-/// (2.1.330) on Windows 11 (ConPTY) and on WSL2 Ubuntu 24.04, prompts of
+/// (2.1.330) on Windows 11 (`ConPTY`) and on WSL2 Ubuntu 24.04, prompts of
 /// about 120 to 5,700 characters: with the Enter written separately but
 /// right after the text, all 9 trials failed to submit (the Enter landed in
 /// the input box as a newline, or as part of a paste); with a wait of 5, 20
@@ -440,18 +440,15 @@ fn reply(text: impl Into<String>) -> CallToolResult {
 /// Parse a key combo like "ctrl+shift+a" or "enter" into `(key, modifiers)`.
 /// The last '+'-separated token is the key, and earlier tokens are modifiers.
 fn parse_combo(combo: &str) -> (String, Mods) {
-    let parts: Vec<&str> = combo.split('+').collect();
     // Empty last token means a literal '+' (e.g. "+" or "ctrl+"), so treat the
     // whole string as the key rather than producing an empty key name.
-    if parts.len() <= 1 || parts.last().is_some_and(|s| s.is_empty()) {
-        return (combo.to_string(), Mods::default());
+    match combo.rsplit_once('+') {
+        Some((mods, key)) if !key.is_empty() => {
+            let mods: Vec<String> = mods.split('+').map(str::to_string).collect();
+            (key.to_string(), Mods::from_list(&mods))
+        }
+        _ => (combo.to_string(), Mods::default()),
     }
-    let key = (*parts.last().unwrap()).to_string();
-    let mods: Vec<String> = parts[..parts.len() - 1]
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-    (key, Mods::from_list(&mods))
 }
 
 /// Resolve a key + modifiers to bytes for a session: kitty encoding when the
@@ -1498,8 +1495,26 @@ fn write_session(s: &mut Session, bytes: &[u8]) -> anyhow::Result<()> {
     }
 }
 
-#[tool_handler]
 impl rmcp::ServerHandler for TuiServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParam,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        self.tool_router.call(tcc).await
+    }
+
+    fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParam>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl Future<Output = Result<rmcp::model::ListToolsResult, McpError>> + Send + '_ {
+        std::future::ready(Ok(rmcp::model::ListToolsResult::with_all_items(
+            self.tool_router.list_all(),
+        )))
+    }
+
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             // Set identity explicitly — rmcp's `Implementation::from_build_env()` would
@@ -1587,7 +1602,7 @@ where
     }
 
     let owned: Vec<S> = args.into_iter().collect();
-    let args: Vec<&str> = owned.iter().map(|s| s.as_ref()).collect();
+    let args: Vec<&str> = owned.iter().map(AsRef::as_ref).collect();
     match args.as_slice() {
         [] => Ok(CliAction::RunServer),
         ["--version" | "-V"] => Ok(CliAction::ShowVersion),
@@ -1728,6 +1743,16 @@ mod tests {
         // A lone "+" has no modifiers and is treated as the key itself.
         let (key, _mods) = parse_combo("+");
         assert_eq!(key, "+");
+    }
+
+    #[test]
+    fn parse_combo_trailing_plus_is_literal() {
+        let (key, mods) = parse_combo("ctrl+");
+        assert_eq!(key, "ctrl+");
+        assert!(!mods.ctrl && !mods.alt && !mods.shift);
+        let (key, mods) = parse_combo("ctrl++");
+        assert_eq!(key, "ctrl++");
+        assert!(!mods.ctrl);
     }
 
     #[test]
@@ -1929,7 +1954,7 @@ mod tests {
         // test for why `biased` and the pinned `&mut`).
         tokio::select! {
             biased;
-            _ = tokio::time::sleep(std::time::Duration::from_millis((SUBMIT_WAIT_MS / 4).max(1))) => {}
+            () = tokio::time::sleep(std::time::Duration::from_millis((SUBMIT_WAIT_MS / 4).max(1))) => {}
             _ = &mut fut => panic!("send_text returned before its submit wait elapsed"),
         }
 
@@ -2017,7 +2042,7 @@ mod tests {
         // for a broken delay path that finishes synchronously before the timer.
         tokio::select! {
             biased;
-            _ = tokio::time::sleep(std::time::Duration::from_millis(5)) => {}
+            () = tokio::time::sleep(std::time::Duration::from_millis(5)) => {}
             _ = &mut fut => panic!("send_mouse returned before its inter-click delay elapsed"),
         }
 
