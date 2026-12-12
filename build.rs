@@ -15,7 +15,7 @@ include!("src/display_name.rs");
 
 /// Publisher shown by Explorer, Task Manager and UAC elevation prompts.
 ///
-/// The Win32 spec marks CompanyName as required, but there is no company or
+/// The Win32 spec marks `CompanyName` as required, but there is no company or
 /// publisher behind this project to claim, and an invented one would be worse
 /// than none. Maintainer: set this to `Some("...")` -- a name or handle -- and
 /// it is stamped into every Windows build; leave it `None` to omit the field.
@@ -24,6 +24,9 @@ const COMPANY_NAME: Option<&str> = None;
 
 #[cfg(windows)]
 fn main() {
+    use std::env;
+    use winresource::{VersionInfo, WindowsResource};
+
     // Without these, Cargo falls back to scanning the whole package, and with
     // only build.rs listed a version bump in Cargo.toml would leave a stale
     // resource behind.
@@ -32,12 +35,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/display_name.rs");
 
     // A Windows host can still be building for something else.
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-
-    use std::env;
-    use winresource::{VersionInfo, WindowsResource};
 
     // `new()` already fills ProductName from the package name and both version
     // strings from the full package version.
