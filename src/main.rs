@@ -1630,8 +1630,26 @@ where
     }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MMAP_THRESHOLD_BYTES: nix::libc::c_int = 128 * 1024;
+
+fn main() -> anyhow::Result<()> {
+    // Pin glibc's mmap threshold so large freed buffers go back to the OS.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `mallopt` is not thread safe; this is the first statement of
+    // `main` and runs before any other thread exists.
+    let mmap_threshold_pinned =
+        unsafe { nix::libc::mallopt(nix::libc::M_MMAP_THRESHOLD, MMAP_THRESHOLD_BYTES) == 1 };
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let mmap_threshold_pinned = true;
+
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run(mmap_threshold_pinned))
+}
+
+async fn run(mmap_threshold_pinned: bool) -> anyhow::Result<()> {
     // Handle CLI flags before touching stdio, so `--version`/`--help` print and
     // exit instead of blocking in the JSON-RPC loop waiting for a client.
     match parse_cli_args(std::env::args().skip(1)) {
@@ -1657,6 +1675,10 @@ async fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+
+    if !mmap_threshold_pinned {
+        tracing::warn!("could not pin malloc's mmap threshold; screenshots may keep more memory");
+    }
 
     #[cfg(windows)]
     if !windows_ctrl_c::pass_to_children() {
