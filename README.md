@@ -124,6 +124,31 @@ codex mcp add tui -- /path/to/tui_mcp/target/release/tui_mcp
 
 Check your client's own documentation for the exact location and format.
 
+### Optional: huge pages on Linux
+
+On Linux with glibc, large screenshots can be a few milliseconds faster if malloc
+uses huge pages. Set `GLIBC_TUNABLES` in the server's registration, since glibc
+only reads it when the process starts:
+
+```json
+{
+  "mcpServers": {
+    "tui": {
+      "command": "/path/to/tui_mcp/target/release/tui_mcp",
+      "env": { "GLIBC_TUNABLES": "glibc.malloc.hugetlb=1" }
+    }
+  }
+}
+```
+
+In a 130x70 terminal this cut a screenshot from about 29-34 ms to 25-27 ms, for
+1-2 MB more memory. Small screens don't benefit: an 80x24 image is smaller than
+one 2 MB huge page. The setting needs glibc 2.35 or newer, and
+`/sys/kernel/mm/transparent_hugepage/enabled` must be `madvise` or `always`.
+
+Programs started with `session_start` inherit the variable. To start one without
+it, pass `"env": { "GLIBC_TUNABLES": null }`.
+
 ## Tools
 
 | Tool | Purpose |

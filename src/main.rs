@@ -26,6 +26,8 @@ include!("display_name.rs");
 mod child_env;
 #[cfg(feature = "dev-tools")]
 mod dev_tools;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod glibc_malloc;
 mod keys;
 mod kitty;
 mod mouse;
@@ -1651,6 +1653,11 @@ async fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if !glibc_malloc::fix_mmap_threshold() {
+        tracing::warn!("could not fix malloc's mmap threshold; screenshots may keep more memory");
+    }
 
     #[cfg(windows)]
     if !windows_ctrl_c::pass_to_children() {
