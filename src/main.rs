@@ -40,7 +40,6 @@ mod windows_ctrl_c;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use base64::Engine as _;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
@@ -421,6 +420,7 @@ struct SleepArgs {
 #[derive(Clone)]
 struct TuiServer {
     sessions: SessionManager,
+    renderer: render::Renderer,
     tool_router: ToolRouter<Self>,
     /// When this server was constructed, reported by `dev_info` as uptime.
     ///
@@ -611,13 +611,14 @@ fn screen_format(s: Option<&str>) -> ScreenFormat {
 
 #[tool_router]
 impl TuiServer {
-    fn new() -> Self {
-        Self {
+    fn new() -> anyhow::Result<Self> {
+        Ok(Self {
             sessions: SessionManager::new(),
+            renderer: render::Renderer::start()?,
             tool_router: Self::router(),
             #[cfg(feature = "dev-tools")]
             started_at: std::time::SystemTime::now(),
-        }
+        })
     }
 
     /// The full tool set: the tools below, plus the `dev-tools` ones when that
@@ -1045,14 +1046,18 @@ impl TuiServer {
         &self,
         Parameters(a): Parameters<NameArg>,
     ) -> Result<CallToolResult, McpError> {
-        let png = self
+        let snapshot = self
             .sessions
             .with(&a.name, |s| match s {
-                Session::Pty(p) => p.screenshot(),
+                Session::Pty(p) => Ok(p.snapshot()),
                 Session::Piped(_) => Err(anyhow::anyhow!("screenshots need a pty session")),
             })
             .map_err(|e| err(&e))?;
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        let b64 = self
+            .renderer
+            .png_base64(snapshot)
+            .await
+            .map_err(|e| err(&e))?;
         Ok(CallToolResult::success(vec![ContentBlock::image(
             b64,
             "image/png".to_string(),
@@ -1071,13 +1076,14 @@ impl TuiServer {
         &self,
         Parameters(a): Parameters<ScreenshotFileArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let png = self
+        let snapshot = self
             .sessions
             .with(&a.name, |s| match s {
-                Session::Pty(p) => p.screenshot(),
+                Session::Pty(p) => Ok(p.snapshot()),
                 Session::Piped(_) => Err(anyhow::anyhow!("screenshots need a pty session")),
             })
             .map_err(|e| err(&e))?;
+        let png = self.renderer.png(snapshot).await.map_err(|e| err(&e))?;
         let written = write_png(std::path::Path::new(&a.path), &png)
             .await
             .map_err(|e| {
@@ -1657,7 +1663,7 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("could not clear an inherited \"ignore Ctrl+C\" flag");
     }
 
-    let service = TuiServer::new().serve(rmcp::transport::stdio()).await?;
+    let service = TuiServer::new()?.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
 }
@@ -1861,7 +1867,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn send_mouse_count_repeats_the_click() {
-        let srv = TuiServer::new();
+        let srv = TuiServer::new().expect("server starts");
         srv.session_start(Parameters(StartArgs {
             name: "catsess".into(),
             command: "cat".into(),
@@ -1927,7 +1933,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn send_text_submit_appends_enter() {
-        let srv = TuiServer::new();
+        let srv = TuiServer::new().expect("server starts");
         srv.session_start(Parameters(StartArgs {
             name: "catsess".into(),
             command: "cat".into(),
@@ -2005,7 +2011,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn send_mouse_delay_spaces_the_cycles() {
-        let srv = TuiServer::new();
+        let srv = TuiServer::new().expect("server starts");
         srv.session_start(Parameters(StartArgs {
             name: "catsess".into(),
             command: "cat".into(),
@@ -2362,7 +2368,7 @@ mod kitty_signal_tests {
     /// kitty-encoded, so the line discipline raised no SIGINT.
     #[tokio::test]
     async fn ctrl_c_interrupts_a_kitty_program_in_line_mode() {
-        let srv = TuiServer::new();
+        let srv = TuiServer::new().expect("server starts");
         start_with_kitty(&srv, "line", r"printf '\033[>1u'; sleep 30").await;
         let reply = ctrl_c(&srv, "line").await;
         assert_eq!(reply, "sent key 'c' x1");
@@ -2381,7 +2387,7 @@ mod kitty_signal_tests {
 
     #[tokio::test]
     async fn ctrl_c_stays_kitty_encoded_in_raw_mode() {
-        let srv = TuiServer::new();
+        let srv = TuiServer::new().expect("server starts");
         start_with_kitty(&srv, "raw", r"stty raw -echo; printf '\033[>1u'; sleep 30").await;
         let reply = ctrl_c(&srv, "raw").await;
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -2432,7 +2438,7 @@ mod windows_signal_tests {
         // The server does this at startup; a test run from Git Bash would
         // otherwise pass an inherited "ignore Ctrl+C" flag on to ping.
         assert!(windows_ctrl_c::pass_to_children());
-        let srv = TuiServer::new();
+        let srv = TuiServer::new().expect("server starts");
         start(&srv, "ping", "ping", &["-n", "30", "127.0.0.1"], "pty").await;
         // Wait until ping is running and printing, so the Ctrl+C reaches it.
         let mut started = false;
@@ -2474,7 +2480,7 @@ mod windows_signal_tests {
 
     #[tokio::test]
     async fn other_signals_piped_sessions_and_exited_programs_are_refused() {
-        let srv = TuiServer::new();
+        let srv = TuiServer::new().expect("server starts");
         start(&srv, "pty", "ping", &["-n", "30", "127.0.0.1"], "pty").await;
         start(&srv, "piped", "ping", &["-n", "30", "127.0.0.1"], "piped").await;
         start(&srv, "done", "cmd.exe", &["/c", "exit 0"], "pty").await;

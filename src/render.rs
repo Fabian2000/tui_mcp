@@ -2,7 +2,13 @@
 //! visually inspected. Text reading (`read_screen`) is cheaper and preferred.
 //! screenshots are for when color / layout actually matters.
 
+use std::sync::mpsc;
+use std::time::Duration;
+
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use anyhow::Context as _;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use image::{ImageBuffer, Rgba, RgbaImage};
 use num_traits::ToPrimitive;
 
@@ -119,14 +125,106 @@ fn resolve(color: vt100::Color, default: (u8, u8, u8)) -> (u8, u8, u8) {
     }
 }
 
+/// Screenshots waiting for the render thread before new ones are refused.
+const RENDER_QUEUE: usize = 8;
+
+/// Longest wait for the render thread to deliver a screenshot.
+const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Copy of the visible cells of a screen, enough to render it.
+pub struct ScreenSnapshot {
+    rows: u16,
+    cols: u16,
+    cells: Vec<Option<vt100::Cell>>,
+}
+
+impl ScreenSnapshot {
+    pub fn of(screen: &vt100::Screen) -> Self {
+        let (rows, cols) = screen.size();
+        let cells = (0..rows)
+            .flat_map(|row| (0..cols).map(move |col| screen.cell(row, col).cloned()))
+            .collect();
+        Self { rows, cols, cells }
+    }
+
+    fn cell(&self, row: u16, col: u16) -> Option<&vt100::Cell> {
+        let index = usize::from(row)
+            .checked_mul(usize::from(self.cols))?
+            .checked_add(usize::from(col))?;
+        self.cells.get(index)?.as_ref()
+    }
+}
+
+struct RenderJob {
+    snapshot: ScreenSnapshot,
+    base64: bool,
+    reply: tokio::sync::oneshot::Sender<anyhow::Result<Vec<u8>>>,
+}
+
+/// Handle to a dedicated thread that renders screenshots off the async runtime.
+#[derive(Clone)]
+pub struct Renderer {
+    jobs: mpsc::SyncSender<RenderJob>,
+}
+
+impl Renderer {
+    /// Starts the render thread; it ends when the last handle is dropped.
+    pub fn start() -> anyhow::Result<Self> {
+        let (jobs, queue) = mpsc::sync_channel::<RenderJob>(RENDER_QUEUE);
+        std::thread::Builder::new()
+            .name("render".to_owned())
+            .spawn(move || {
+                for job in queue {
+                    let mut out = screen_to_png(&job.snapshot);
+                    if job.base64 {
+                        out = out.map(|png| STANDARD.encode(png).into_bytes());
+                    }
+                    if job.reply.send(out).is_err() {
+                        tracing::debug!("screenshot finished after its caller gave up");
+                    }
+                }
+            })
+            .context("failed to start the render thread")?;
+        Ok(Self { jobs })
+    }
+
+    /// Renders `snapshot` to PNG bytes on the render thread.
+    pub async fn png(&self, snapshot: ScreenSnapshot) -> anyhow::Result<Vec<u8>> {
+        self.run(snapshot, false).await
+    }
+
+    /// Renders `snapshot` to a base64-encoded PNG on the render thread.
+    pub async fn png_base64(&self, snapshot: ScreenSnapshot) -> anyhow::Result<String> {
+        let bytes = self.run(snapshot, true).await?;
+        String::from_utf8(bytes).context("base64 screenshot is not valid UTF-8")
+    }
+
+    async fn run(&self, snapshot: ScreenSnapshot, base64: bool) -> anyhow::Result<Vec<u8>> {
+        let (reply, result) = tokio::sync::oneshot::channel();
+        let job = RenderJob {
+            snapshot,
+            base64,
+            reply,
+        };
+        self.jobs.try_send(job).map_err(|e| match e {
+            mpsc::TrySendError::Full(_) => anyhow::anyhow!("too many screenshots pending"),
+            mpsc::TrySendError::Disconnected(_) => anyhow::anyhow!("render thread is gone"),
+        })?;
+        tokio::time::timeout(RENDER_TIMEOUT, result)
+            .await
+            .context("screenshot rendering timed out")?
+            .context("render thread stopped before finishing the screenshot")?
+    }
+}
+
 /// Render the visible screen to PNG bytes.
-pub fn screen_to_png(screen: &vt100::Screen) -> anyhow::Result<Vec<u8>> {
+fn screen_to_png(screen: &ScreenSnapshot) -> anyhow::Result<Vec<u8>> {
     let fonts = Fonts::load()?;
     // Distance in pixels from a cell's top to the baseline the letters sit on,
     // the same for every style (see `Fonts`).
     let ascent = fonts.regular.as_scaled(PxScale::from(FONT_PX)).ascent();
 
-    let (rows, cols) = screen.size();
+    let (rows, cols) = (screen.rows, screen.cols);
     let width = u32::from(cols).saturating_mul(CELL_W);
     let height = u32::from(rows).saturating_mul(CELL_H);
     let mut img: RgbaImage = ImageBuffer::from_pixel(width, height, Rgba([0, 0, 0, 255]));
@@ -306,7 +404,7 @@ mod tests {
     fn screenshot(rows: u16, cols: u16, input: &str) -> Vec<u8> {
         let mut parser = vt100::Parser::new(rows, cols, 0);
         parser.process(input.as_bytes());
-        screen_to_png(parser.screen()).expect("renders")
+        screen_to_png(&ScreenSnapshot::of(parser.screen())).expect("renders")
     }
 
     fn decode(png: &[u8]) -> RgbaImage {
@@ -442,6 +540,45 @@ mod tests {
                 .to_owned(),
         );
         lines.join("\r\n")
+    }
+
+    fn styles_snapshot() -> ScreenSnapshot {
+        let mut parser = vt100::Parser::new(10, 36, 0);
+        parser.process(STYLES_SCENE.as_bytes());
+        ScreenSnapshot::of(parser.screen())
+    }
+
+    #[tokio::test]
+    async fn the_render_thread_matches_the_reference_image() {
+        let renderer = Renderer::start().expect("render thread starts");
+        let png = renderer.png(styles_snapshot()).await.expect("renders");
+        assert_matches_reference("screenshot-styles", &png);
+    }
+
+    #[tokio::test]
+    async fn a_gone_render_thread_is_an_error() {
+        let (jobs, queue) = mpsc::sync_channel(1);
+        drop(queue);
+        let err = Renderer { jobs }
+            .png(styles_snapshot())
+            .await
+            .expect_err("no thread to render");
+        assert!(err.to_string().contains("render thread is gone"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_render_thread_that_drops_the_job_is_an_error() {
+        let (jobs, queue) = mpsc::sync_channel::<RenderJob>(1);
+        let dropper = std::thread::spawn(move || drop(queue.recv()));
+        let err = Renderer { jobs }
+            .png(styles_snapshot())
+            .await
+            .expect_err("job dropped");
+        dropper.join().expect("dropper ends");
+        assert!(
+            err.to_string().contains("stopped before finishing"),
+            "{err}"
+        );
     }
 
     #[test]
