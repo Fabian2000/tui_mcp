@@ -288,6 +288,6 @@ Dual-licensed under either of
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 - MIT license ([LICENSE-MIT](LICENSE-MIT))
 
-at your option. The bundled font `assets/DejaVuSansMono.ttf` is distributed
-under the Bitstream Vera license. See
+at your option. The four bundled DejaVu Sans Mono fonts (`assets/*.ttf`) are
+distributed under the Bitstream Vera license. See
 [`assets/DejaVuSansMono.LICENSE.txt`](assets/DejaVuSansMono.LICENSE.txt).
