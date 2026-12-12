@@ -386,10 +386,9 @@ impl PtySession {
         }
     }
 
-    /// Render the visible screen to a PNG (for color / layout inspection).
-    pub fn screenshot(&self) -> Result<Vec<u8>> {
-        let parser = self.parser.lock();
-        crate::render::screen_to_png(parser.screen())
+    /// Copy of the visible screen, for rendering a screenshot.
+    pub fn snapshot(&self) -> crate::render::ScreenSnapshot {
+        crate::render::ScreenSnapshot::of(self.parser.lock().screen())
     }
 
     /// Full logical history (scrollback + visible), one entry per line, with
