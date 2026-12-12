@@ -47,8 +47,27 @@ jobs:
         if: runner.os == 'Windows'
         run: Compress-Archive -Path target/${{ matrix.target }}/release/tui_mcp.exe -DestinationPath tui_mcp-${{ matrix.target }}.zip
 
-      - name: Upload to release
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tui_mcp-${{ matrix.target }}
+          path: tui_mcp-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  release:
+    name: publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: tui_mcp-${{ matrix.target }}.*
+          files: dist/*
           generate_release_notes: true
+          fail_on_unmatched_files: true
