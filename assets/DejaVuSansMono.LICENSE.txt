@@ -1,11 +1,12 @@
 DejaVu Sans Mono — Font License
 ================================
 
-The file `DejaVuSansMono.ttf` bundled in this directory is part of the DejaVu
-fonts (https://dejavu-fonts.github.io/) and is redistributed here unmodified
-under the terms below. DejaVu changes to the original Bitstream Vera fonts are
-in the public domain; the underlying Bitstream Vera fonts are covered by the
-following license.
+The files `DejaVuSansMono.ttf`, `DejaVuSansMono-Bold.ttf`,
+`DejaVuSansMono-Oblique.ttf` and `DejaVuSansMono-BoldOblique.ttf` bundled in
+this directory are part of the DejaVu fonts (https://dejavu-fonts.github.io/)
+and are redistributed here unmodified under the terms below. DejaVu changes to
+the original Bitstream Vera fonts are in the public domain; the underlying
+Bitstream Vera fonts are covered by the following license.
 
 Bitstream Vera Fonts Copyright
 ------------------------------
