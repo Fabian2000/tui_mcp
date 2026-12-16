@@ -16,7 +16,7 @@ categories = ["command-line-utilities", "development-tools"]
 dev-tools = ["dep:chrono"]
 
 [dependencies]
-rmcp = { version = "3.12.1", default-features = false, features = [
+rmcp = { version = "3.15.0", default-features = false, features = [
     "server",
     "transport-io",
     "macros",
